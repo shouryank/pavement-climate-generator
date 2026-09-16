@@ -3,8 +3,36 @@ from tkinter import ttk, messagebox, filedialog
 from pathlib import Path
 
 from generator_frontend import run_one_generation, list_subdirs
+from main_v3 import available_years_for_model
 from multiselect_dropdown import MultiSelectDropdown
 from operation_control import OperationCancelledError
+
+
+REQUIRED_CLIMATE_VARIABLES = {"tasmax", "tasmin", "pr"}
+
+
+def determine_model_year_range(model_base: Path) -> tuple[int, int]:
+    """Return a contiguous range for which every required climate variable exists."""
+    all_years = available_years_for_model(model_base)
+    if not all_years:
+        raise ValueError(f"No climate projection files found in: {model_base}")
+
+    complete_years = set(
+        available_years_for_model(model_base, required_vars=REQUIRED_CLIMATE_VARIABLES)
+    )
+    start_year, end_year = all_years[0], all_years[-1]
+    missing_years = [year for year in range(start_year, end_year + 1) if year not in complete_years]
+    if missing_years:
+        preview = ", ".join(str(year) for year in missing_years[:12])
+        if len(missing_years) > 12:
+            preview += f", ... ({len(missing_years)} missing years total)"
+        raise ValueError(
+            f"Incomplete climate projection range in {model_base}. "
+            f"Each year from {start_year} through {end_year} must contain tasmax, tasmin, and pr files. "
+            f"Missing or incomplete years: {preview}"
+        )
+
+    return start_year, end_year
 
 
 class BatchFrame(ttk.Frame):
@@ -156,7 +184,7 @@ class BatchFrame(ttk.Frame):
             if not cities:
                 messagebox.showerror("Missing selection", "Pick at least one City.")
                 return
-            items = [(("city", city), scenario, model) for city in cities for scenario in scenarios for model in models]
+            sources = [("city", city) for city in cities]
         else:
             folder = Path(self.hcd_dir_var.get().strip())
             if not folder or not folder.exists() or not folder.is_dir():
@@ -166,11 +194,30 @@ class BatchFrame(ttk.Frame):
             if not hcd_files:
                 messagebox.showerror("HCD Folder", "No .hcd files found in that folder.")
                 return
-            items = [(("file", hcd_file), scenario, model) for hcd_file in hcd_files for scenario in scenarios for model in models]
+            sources = [("file", hcd_file) for hcd_file in hcd_files]
 
-        start_year, end_year = 2025, 2099
-        years = end_year - start_year + 1
-        total_ticks = years * len(items)
+        ranges = {}
+        range_errors = []
+        for scenario in scenarios:
+            for model in models:
+                model_base = Path(self.c.scenario_root) / scenario / model
+                try:
+                    ranges[(scenario, model)] = determine_model_year_range(model_base)
+                except ValueError as exc:
+                    range_errors.append(f"{scenario} / {model}: {exc}")
+
+        if range_errors:
+            messagebox.showerror("Invalid climate year range", "\n\n".join(range_errors))
+            return
+
+        items = [
+            (source, scenario, model, *ranges[(scenario, model)])
+            for source in sources
+            for scenario in scenarios
+            for model in models
+        ]
+
+        total_ticks = sum(end_year - start_year + 1 for _, _, _, start_year, end_year in items)
 
         self.pb_total.configure(maximum=total_ticks, value=0)
         self.pb_label.config(text=f"0 / {total_ticks} year-steps")
@@ -193,11 +240,12 @@ class BatchFrame(ttk.Frame):
                     )
                 return _progress
 
-            ctx.log(f"Starting batch: {len(items)} jobs x {years} years")
+            ctx.log(f"Starting batch: {len(items)} jobs, {total_ticks} total year-steps")
             ctx.set_progress(0, total_ticks, "Waiting for first item")
-            for item, scenario, model in items:
+            for item, scenario, model, start_year, end_year in items:
                 try:
                     ctx.check_cancelled()
+                    years = end_year - start_year + 1
                     if item[0] == "city":
                         city = item[1]
                         info = self.c.city_to_info.get(city)
@@ -224,7 +272,10 @@ class BatchFrame(ttk.Frame):
                             cancel_event=ctx.cancel_event,
                         )
                         ok += 1
-                        ctx.log(f"OK {city} / {scenario} / {model} -> {out_path}")
+                        ctx.log(
+                            f"OK {city} / {scenario} / {model} "
+                            f"({start_year}-{end_year}) -> {out_path}"
+                        )
                     else:
                         hcd_file = item[1]
                         out_path = run_one_generation(
@@ -243,7 +294,10 @@ class BatchFrame(ttk.Frame):
                             cancel_event=ctx.cancel_event,
                         )
                         ok += 1
-                        ctx.log(f"OK {hcd_file.name} / {scenario} / {model} -> {out_path}")
+                        ctx.log(
+                            f"OK {hcd_file.name} / {scenario} / {model} "
+                            f"({start_year}-{end_year}) -> {out_path}"
+                        )
                 except OperationCancelledError as exc:
                     cancelled = True
                     ctx.log(str(exc))

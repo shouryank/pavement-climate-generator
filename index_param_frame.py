@@ -745,7 +745,9 @@ class IndexParameterFrame(ttk.Frame):
             messagebox.showerror("Missing", "Select at least one scenario.")
             return None
 
-        models = self.model_dd.get_selected_values()
+        # Friendly Hot/Medium/Cold rows can share a value with a regular model
+        # row.  Calculate each actual model only once.
+        models = list(dict.fromkeys(self.model_dd.get_selected_values()))
         if not models:
             messagebox.showerror("Missing", "Select at least one model.")
             return None

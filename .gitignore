@@ -34,5 +34,4 @@ Desktop.ini
 # Local files to keep out of Git for this project
 remove_comments_build.py
 rad.dat
-main_v3.py
 operation_control.py

@@ -163,11 +163,21 @@ class MultiSelectDropdown(ttk.Frame):
     def get_selected_values(self):
         if self.single_select:
             return [self._selected_value] if self._selected_value in self._labels else []
-        return [
-            item["value"]
-            for item in self._items
-            if item["selectable"] and self._vars[item["value"]].get()
-        ]
+        # A value may have both a friendly shortcut row (Hot/Medium/Cold) and
+        # a regular model row.  They represent one model and must therefore be
+        # returned only once to calculation/generation callers.
+        selected = []
+        seen = set()
+        for item in self._items:
+            value = item["value"]
+            if (
+                item["selectable"]
+                and self._vars[value].get()
+                and value not in seen
+            ):
+                selected.append(value)
+                seen.add(value)
+        return selected
 
     def set_selected_values(self, values):
         selected = set(values)
@@ -217,7 +227,9 @@ class MultiSelectDropdown(ttk.Frame):
             self._rebuild_popup_contents()
 
     def _update_text(self):
-        labels = [self._labels[value] for value in self.get_selected_values()]
+        # Count each backend model value once even if it has multiple menu rows.
+        selected_values = dict.fromkeys(self.get_selected_values())
+        labels = [self._labels[value] for value in selected_values]
         if not labels:
             text = self.placeholder
         elif len(labels) == 1:

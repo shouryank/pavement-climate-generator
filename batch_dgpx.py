@@ -96,8 +96,18 @@ class DGPXBatchFrame(ttk.Frame):
     def _refresh_models(self, event=None):
         scenarios = self.scen_dd.get_selected_values() or self._all_scenarios
         models = sorted({model for scenario in scenarios for model in self.c.list_subdirs(self.c.scenario_root / scenario)})
-        previous = [model for model in self.model_dd.get_selected_values() if model in models]
-        self.model_dd.set_items(models, selected_values=previous)
+        special = [("Hot", "GFDL-CM3"), ("Medium", "HadGEM2-CC"), ("Cold", "MRI-CGCM3")]
+        previous = set(self.model_dd.get_selected_values())
+
+        items = [{"label": f"{label} - {name}", "value": name} for label, name in special]
+        items.append({"label": "-----", "selectable": False})
+        items.extend({"label": model, "value": model} for model in models)
+
+        valid_previous = [
+            model for model in previous
+            if any(item.get("value") == model and item.get("selectable", True) for item in items)
+        ]
+        self.model_dd.set_items(items, selected_values=valid_previous)
 
     def _append_log(self, text: str):
         self.log.configure(state="normal")
@@ -112,7 +122,9 @@ class DGPXBatchFrame(ttk.Frame):
             return
 
         scenarios = self.scen_dd.get_selected_values()
-        models = self.model_dd.get_selected_values()
+        # Friendly Hot/Medium/Cold rows can share a value with a regular model
+        # row.  Generate each actual model only once.
+        models = list(dict.fromkeys(self.model_dd.get_selected_values()))
         cities = self.city_dd.get_selected_values()
 
         if not scenarios:
@@ -159,7 +171,10 @@ class DGPXBatchFrame(ttk.Frame):
                         continue
 
                     station = _station_from_info(info)
-                    hcd_path = (Path(self.c.hcd_input_dir_dgpx) / city / scenario / model / f"{station}.hcd").resolve()
+                    # Generated HCD files are shared by station, so their layout
+                    # does not include the selected city:
+                    #   <HCD root>/<scenario>/<model>/<station>.hcd
+                    hcd_path = (Path(self.c.hcd_input_dir_dgpx) / scenario / model / f"{station}.hcd").resolve()
                     if not hcd_path.exists():
                         fail += 1
                         ctx.log(f"Missing HCD: {hcd_path}")

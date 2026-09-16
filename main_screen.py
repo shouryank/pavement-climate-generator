@@ -21,14 +21,25 @@ from index_param_frame import IndexParameterFrame
 from jobs_frame import JobsFrame
 from job_manager import JobManager
 
+
+def _program_drive() -> Path:
+    """Return the root of the drive containing the script or packaged executable."""
+    program_path = Path(sys.executable) if getattr(sys, "frozen", False) else Path(__file__)
+    return Path(program_path.resolve().anchor)
+
+
 # ------------------ Configure your base paths here ------------------
-CLOSEST_STATIONS_CSV = Path(r"E:\Support files for PCG\closest_stations.csv")
-US_GRID_LIST_XLSX = Path(r"E:\Support files for PCG\us_grid_list.xlsx")
-SCENARIO_ROOT = Path(r"E:\Support files for PCG\Scenario Root")
-HCD_INPUT_DIR_GEN = Path(r"E:\Support files for PCG\MERRA-2 - HCD files")
-OUTPUT_BASE_HCD = Path(r"E:\Support files for PCG\new HCD")
-OUTPUT_BASE_DGPX = Path(r"E:\Support files for PCG\new DGPX")
-OUTPUT_BASE_INDEX_ANALYSIS = Path(r"E:\Support files for PCG\index parameter analysis")
+# PROGRAM_DRIVE = _program_drive()
+PROGRAM_DRIVE = Path("E:/")
+SUPPORT_ROOT = PROGRAM_DRIVE / "Support files for PCG"
+
+CLOSEST_STATIONS_CSV = SUPPORT_ROOT / "closest_stations.csv"
+US_GRID_LIST_XLSX = SUPPORT_ROOT / "us_grid_list.xlsx"
+SCENARIO_ROOT = SUPPORT_ROOT / "Scenario Root"
+HCD_INPUT_DIR_GEN = SUPPORT_ROOT / "MERRA-2 - HCD files"
+OUTPUT_BASE_HCD = SUPPORT_ROOT / "new HCD"
+OUTPUT_BASE_DGPX = SUPPORT_ROOT / "new DGPX"
+OUTPUT_BASE_INDEX_ANALYSIS = SUPPORT_ROOT / "index parameter analysis"
 # --------------------------------------------------------------------
 
 BG_APP = "#eef0ed"
@@ -136,7 +147,7 @@ def load_city_and_station_data(path: Path):
 
 
 class SplashScreen(ttk.Frame):
-    def __init__(self, parent, controller, project_name="Pavement Climate Generator"):
+    def __init__(self, parent, controller, project_name="Pavement Climate Creator v.1.0"):
         super().__init__(parent, padding=18, style="App.TFrame")
         self.controller = controller
 
@@ -185,7 +196,7 @@ class MainMenu(ttk.Frame):
         hero_frame = ttk.Frame(hero_shell, padding=(14, 12), style="Panel.TFrame")
         hero_frame.pack(fill="x")
 
-        ttk.Label(hero_frame, text="Pavement Climate Generator", style="Title.TLabel").pack(anchor="w")
+        ttk.Label(hero_frame, text="Pavement Climate Creator v.1.0", style="Title.TLabel").pack(anchor="w")
         ttk.Label(hero_frame, text="Arizona Department of Transportation", style="Subtitle.TLabel").pack(anchor="w", pady=(4, 0))
         ttk.Label(
             hero_frame,
@@ -511,7 +522,7 @@ class SettingsFrame(ttk.Frame):
 
 
 class App(tk.Tk):
-    def __init__(self, project_name="Pavement Climate Generator"):
+    def __init__(self, project_name="Pavement Climate Creator v.1.0"):
         super().__init__()
         self.title(project_name)
         self.geometry("920x620")
@@ -689,7 +700,7 @@ class App(tk.Tk):
 
     def _show_about(self):
         about_text = (
-            "Pavement Climate Generator\n\n"
+            "Pavement Climate Creator v.1.0\n\n"
             "Generating hourly climate/HCD inputs made simple.\n\n"
             "Created by - Dr. Shane Underwood and Shourya Nanda Kumar"
         )
@@ -702,4 +713,4 @@ class App(tk.Tk):
 if __name__ == "__main__":
     App().mainloop()
 
-# python -m PyInstaller --onefile --noconsole --add-data "assets;assets" main_screen.py
+# python -m PyInstaller main_screen.spec
