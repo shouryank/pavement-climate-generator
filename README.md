@@ -115,7 +115,7 @@ Use the Settings screen before running the tools for the first time or after mov
 
 This action removes generated outputs:
 
-- HCD folders under the output HCD base, except `RCP45-Pre loaded` and `RCP85-Pre loaded`
+- Generated HCD items, while preserving the complete `GFDL-CM3`, `HadGEM2-CC`, and `MRI-CGCM3` folders located directly under `Historical`, `RCP45`, and `RCP85`
 - All items under the DGPX output base
 - All items under the index analysis output folder
 
@@ -160,7 +160,7 @@ The tool:
 1. Looks up the city’s mapped station.
 2. Opens the source HCD file from the HCD input root.
 3. Reads climate model data from the selected scenario and model under Scenario root.
-4. Writes the generated future HCD file under the output HCD base.
+4. Writes the generated future HCD file as `<HCD output base>/<scenario>/<model>/<station>.hcd`.
 
 ### Typical Walkthrough
 
@@ -244,7 +244,7 @@ Updates a DGPX file’s climate station block and rebuilds its climate records u
 
 ### Important Dependency
 
-This workflow expects the required HCD file to already exist in the HCD output structure. If the required HCD is missing, the app prompts you to generate it first.
+This workflow expects the required HCD at `<HCD output base>/<scenario>/<model>/<station>.hcd`. The single and batch DGPX workflows use this same path for every model, including Hot/Medium/Cold model aliases. If the required HCD is missing, the app prompts you to generate it first.
 
 ### Typical Walkthrough
 
@@ -441,7 +441,7 @@ This matters for:
 
 ### Generated HCD Files
 
-Written under the configured HCD output base.
+Written as `<HCD output base>/<scenario>/<model>/<station>.hcd`. City names are not included because generated files are station-based and can be shared by cities mapped to the same station.
 
 ### Generated DGPX Files
 

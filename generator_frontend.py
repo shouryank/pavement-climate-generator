@@ -5,6 +5,7 @@ import re
 from queue import Queue, Empty
 
 from main_v3 import calculate_temperature
+from hcd_paths import generated_hcd_path
 from multiselect_dropdown import MultiSelectDropdown
 from operation_control import OperationCancelledError
 
@@ -35,7 +36,10 @@ def build_hcd_paths(output_base: Path, city: str, scenario: str, model: str,
                     hcd_in_override: Path | None = None):
     """
     If hcd_in_override is given, use it directly; otherwise build from station in hcd_input_dir.
-    Output name is: output-{model}_{scenario}_tasmax.hcd  (in <output_base>/<city>/<scenario>/<model>/)
+    Output is stored by station in <output_base>/<scenario>/<model>/.
+
+    ``city`` is retained in the signature for compatibility with callers, but
+    is deliberately not part of the generated HCD path.
     """
     if hcd_in_override:
         hcd_in = Path(hcd_in_override).resolve()
@@ -53,8 +57,7 @@ def build_hcd_paths(output_base: Path, city: str, scenario: str, model: str,
     # scenario_token = _safe(scenario)
     # out_name = f"output-{model_token}_{scenario_token}_tasmax.hcd"
 
-    # hcd_out = (Path(output_base) / city / scenario / model / out_name).resolve()
-    hcd_out = (Path(output_base) / scenario / model / out_name).resolve()
+    hcd_out = generated_hcd_path(output_base, scenario, model, stem)
     hcd_out.parent.mkdir(parents=True, exist_ok=True)
     return hcd_in, hcd_out
 
@@ -95,7 +98,7 @@ def run_one_generation(city: str,
     If hcd_in_override is provided, we:
       - use that file as input
       - derive station token from the filename
-      - use city_label_override (or station token) as the <city> folder
+      - derive the station token used as the output filename
     Otherwise, we require 'info' with a 'station' field (classic city flow).
     """
     if hcd_in_override:
@@ -108,7 +111,7 @@ def run_one_generation(city: str,
         if not info or not info.get("station"):
             raise ValueError(f"No closest station for city: {city}")
         station = _safe(info["station"])
-        city_folder = city  # original city folder when running by city
+        city_folder = city
 
     model_base = (Path(scenario_root) / scenario / model).resolve()
     hcd_in, hcd_out = build_hcd_paths(output_base,

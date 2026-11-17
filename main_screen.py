@@ -5,6 +5,7 @@ from pathlib import Path
 import csv
 from tkinter import filedialog, messagebox
 import os
+import shutil
 import sys
 
 try:
@@ -41,6 +42,39 @@ OUTPUT_BASE_HCD = SUPPORT_ROOT / "new HCD"
 OUTPUT_BASE_DGPX = SUPPORT_ROOT / "new DGPX"
 OUTPUT_BASE_INDEX_ANALYSIS = SUPPORT_ROOT / "index parameter analysis"
 # --------------------------------------------------------------------
+
+PROTECTED_HCD_SCENARIOS = {"rcp45", "rcp85", "historical"}
+PROTECTED_HCD_MODELS = {"GFDL-CM3", "HadGEM2-CC", "MRI-CGCM3"}
+
+
+def clear_generated_hcd_outputs(output_root: Path) -> tuple[int, int]:
+    """Delete generated HCD items while preserving pre-populated model trees."""
+    output_root = Path(output_root)
+    if not output_root.is_dir():
+        return 0, 0
+
+    deleted = 0
+    preserved = 0
+
+    def remove_item(path: Path):
+        nonlocal deleted
+        if path.is_dir():
+            shutil.rmtree(path)
+        else:
+            path.unlink()
+        deleted += 1
+
+    for item in output_root.iterdir():
+        if item.is_dir() and item.name.casefold() in PROTECTED_HCD_SCENARIOS:
+            for scenario_item in item.iterdir():
+                if scenario_item.is_dir() and scenario_item.name in PROTECTED_HCD_MODELS:
+                    preserved += 1
+                else:
+                    remove_item(scenario_item)
+        else:
+            remove_item(item)
+
+    return deleted, preserved
 
 BG_APP = "#eef0ed"
 BG_CARD = "#ffffff"
@@ -147,7 +181,7 @@ def load_city_and_station_data(path: Path):
 
 
 class SplashScreen(ttk.Frame):
-    def __init__(self, parent, controller, project_name="Pavement Climate Creator v.1.0"):
+    def __init__(self, parent, controller, project_name="Pavement Climate Creator v.1.1"):
         super().__init__(parent, padding=18, style="App.TFrame")
         self.controller = controller
 
@@ -196,7 +230,7 @@ class MainMenu(ttk.Frame):
         hero_frame = ttk.Frame(hero_shell, padding=(14, 12), style="Panel.TFrame")
         hero_frame.pack(fill="x")
 
-        ttk.Label(hero_frame, text="Pavement Climate Creator v.1.0", style="Title.TLabel").pack(anchor="w")
+        ttk.Label(hero_frame, text="Pavement Climate Creator v.1.1", style="Title.TLabel").pack(anchor="w")
         ttk.Label(hero_frame, text="Arizona Department of Transportation", style="Subtitle.TLabel").pack(anchor="w", pady=(4, 0))
         ttk.Label(
             hero_frame,
@@ -457,7 +491,8 @@ class SettingsFrame(ttk.Frame):
         if not messagebox.askyesno(
             "Confirm Deletion",
             f"This will delete:\n"
-            f"- All HCD folders except 'RCP45-Pre loaded' and 'RCP85-Pre loaded'\n"
+            f"- Generated HCD items, while preserving GFDL-CM3, HadGEM2-CC, "
+            f"and MRI-CGCM3 under Historical, RCP45, and RCP85\n"
             f"- All DGPX folders and files\n\n"
             f"- All index parameter analysis folders and files\n\n"
             f"HCD path: {out_hcd}\n"
@@ -468,23 +503,19 @@ class SettingsFrame(ttk.Frame):
             return
 
         deleted_hcd = 0
+        preserved_hcd = 0
         deleted_dgpx = 0
         deleted_analysis = 0
         errors = []
 
         if out_hcd.exists() and out_hcd.is_dir():
             try:
-                for item in out_hcd.iterdir():
-                    if item.is_dir() and item.name not in ("RCP45-Pre loaded", "RCP85-Pre loaded"):
-                        import shutil
-                        shutil.rmtree(item)
-                        deleted_hcd += 1
+                deleted_hcd, preserved_hcd = clear_generated_hcd_outputs(out_hcd)
             except Exception as exc:
                 errors.append(f"HCD deletion error: {exc}")
 
         if out_dgpx.exists() and out_dgpx.is_dir():
             try:
-                import shutil
                 for item in out_dgpx.iterdir():
                     if item.is_dir():
                         shutil.rmtree(item)
@@ -497,7 +528,6 @@ class SettingsFrame(ttk.Frame):
 
         if out_index_analysis.exists() and out_index_analysis.is_dir():
             try:
-                import shutil
                 for item in out_index_analysis.iterdir():
                     if item.is_dir():
                         shutil.rmtree(item)
@@ -510,7 +540,8 @@ class SettingsFrame(ttk.Frame):
 
         msg = (
             f"Deletion complete:\n"
-            f"- HCD folders deleted: {deleted_hcd}\n"
+            f"- HCD items deleted: {deleted_hcd}\n"
+            f"- Pre-populated HCD model folders preserved: {preserved_hcd}\n"
             f"- DGPX items deleted: {deleted_dgpx}\n"
             f"- Index analysis items deleted: {deleted_analysis}"
         )
@@ -522,7 +553,7 @@ class SettingsFrame(ttk.Frame):
 
 
 class App(tk.Tk):
-    def __init__(self, project_name="Pavement Climate Creator v.1.0"):
+    def __init__(self, project_name="Pavement Climate Creator v.1.1"):
         super().__init__()
         self.title(project_name)
         self.geometry("920x620")
@@ -700,7 +731,7 @@ class App(tk.Tk):
 
     def _show_about(self):
         about_text = (
-            "Pavement Climate Creator v.1.0\n\n"
+            "Pavement Climate Creator v.1.1\n\n"
             "Generating hourly climate/HCD inputs made simple.\n\n"
             "Created by - Dr. Shane Underwood and Shourya Nanda Kumar"
         )

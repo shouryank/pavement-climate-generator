@@ -5,6 +5,7 @@ import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 
 from dgpx_from_hcd import rebuild
+from hcd_paths import generated_hcd_path
 from multiselect_dropdown import MultiSelectDropdown
 from operation_control import OperationCancelledError
 
@@ -206,15 +207,8 @@ class DGPXBuilderFrame(ttk.Frame):
         self._update_preview()
 
     def _build_hcd_path(self, city: str, scenario: str, model: str, station: str) -> Path:
-        # Use your configured HCD input root; controller has hcd_input_dir_dgpx
-        # For special models (GFDL-CM3, HadGEM2-CC, MRI-CGCM3), use the "Pre loaded" folder structure
-        special_models = getattr(self, '_special_model_names', {})
-        if model in special_models:
-            # Path: hcd_input_dir_dgpx / (scenario + "-Pre loaded") / model / station.hcd
-            return (Path(self.c.hcd_input_dir_dgpx) / f"{scenario}-Pre loaded" / model / f"{station}.hcd").resolve()
-        else:
-            # Normal path: hcd_input_dir_dgpx / city / scenario / model / station.hcd
-            return (Path(self.c.hcd_input_dir_dgpx) / city / scenario / model / f"{station}.hcd").resolve()
+        # Generated HCDs are shared by station; city is not a path component.
+        return generated_hcd_path(self.c.hcd_input_dir_dgpx, scenario, model, station)
 
     def _update_preview(self):
         city = (self.city_var.get() or "").strip()

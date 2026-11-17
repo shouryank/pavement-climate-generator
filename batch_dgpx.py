@@ -6,6 +6,7 @@ from tempfile import NamedTemporaryFile
 
 from dgpx_builder import _station_from_info, _update_climate_station_block
 from dgpx_from_hcd import rebuild
+from hcd_paths import generated_hcd_path
 from multiselect_dropdown import MultiSelectDropdown
 from operation_control import OperationCancelledError
 
@@ -174,7 +175,7 @@ class DGPXBatchFrame(ttk.Frame):
                     # Generated HCD files are shared by station, so their layout
                     # does not include the selected city:
                     #   <HCD root>/<scenario>/<model>/<station>.hcd
-                    hcd_path = (Path(self.c.hcd_input_dir_dgpx) / scenario / model / f"{station}.hcd").resolve()
+                    hcd_path = generated_hcd_path(self.c.hcd_input_dir_dgpx, scenario, model, station)
                     if not hcd_path.exists():
                         fail += 1
                         ctx.log(f"Missing HCD: {hcd_path}")
