@@ -172,10 +172,7 @@ class DGPXBatchFrame(ttk.Frame):
                         continue
 
                     station = _station_from_info(info)
-                    # Generated HCD files are shared by station, so their layout
-                    # does not include the selected city:
-                    #   <HCD root>/<scenario>/<model>/<station>.hcd
-                    hcd_path = generated_hcd_path(self.c.hcd_input_dir_dgpx, scenario, model, station)
+                    hcd_path = generated_hcd_path(self.c.hcd_input_dir_dgpx, scenario, model, station, city)
                     if not hcd_path.exists():
                         fail += 1
                         ctx.log(f"Missing HCD: {hcd_path}")

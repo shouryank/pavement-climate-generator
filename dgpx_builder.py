@@ -207,8 +207,7 @@ class DGPXBuilderFrame(ttk.Frame):
         self._update_preview()
 
     def _build_hcd_path(self, city: str, scenario: str, model: str, station: str) -> Path:
-        # Generated HCDs are shared by station; city is not a path component.
-        return generated_hcd_path(self.c.hcd_input_dir_dgpx, scenario, model, station)
+        return generated_hcd_path(self.c.hcd_input_dir_dgpx, scenario, model, station, city)
 
     def _update_preview(self):
         city = (self.city_var.get() or "").strip()

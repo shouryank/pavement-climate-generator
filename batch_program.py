@@ -2,37 +2,20 @@ import tkinter as tk
 from tkinter import ttk, messagebox, filedialog
 from pathlib import Path
 
-from generator_frontend import run_one_generation, list_subdirs
-from main_v3 import available_years_for_model
+from generator_frontend import run_one_generation, list_subdirs, _station_from_hcd_filename
+from main_v3 import determine_model_year_range
 from multiselect_dropdown import MultiSelectDropdown
 from operation_control import OperationCancelledError
 
 
-REQUIRED_CLIMATE_VARIABLES = {"tasmax", "tasmin", "pr"}
-
-
-def determine_model_year_range(model_base: Path) -> tuple[int, int]:
-    """Return a contiguous range for which every required climate variable exists."""
-    all_years = available_years_for_model(model_base)
-    if not all_years:
-        raise ValueError(f"No climate projection files found in: {model_base}")
-
-    complete_years = set(
-        available_years_for_model(model_base, required_vars=REQUIRED_CLIMATE_VARIABLES)
-    )
-    start_year, end_year = all_years[0], all_years[-1]
-    missing_years = [year for year in range(start_year, end_year + 1) if year not in complete_years]
-    if missing_years:
-        preview = ", ".join(str(year) for year in missing_years[:12])
-        if len(missing_years) > 12:
-            preview += f", ... ({len(missing_years)} missing years total)"
-        raise ValueError(
-            f"Incomplete climate projection range in {model_base}. "
-            f"Each year from {start_year} through {end_year} must contain tasmax, tasmin, and pr files. "
-            f"Missing or incomplete years: {preview}"
-        )
-
-    return start_year, end_year
+def resolve_batch_file_city(path, city_to_info):
+    station = _station_from_hcd_filename(path)
+    matches = [(city, info) for city, info in city_to_info.items()
+               if str(info.get("station", "")) == station]
+    if len(matches) != 1:
+        detail = ", ".join(city for city, _ in matches) or "no matching cities"
+        raise ValueError(f"Cannot resolve one city for {path.name} ({detail}). Use Batch by Cities to select a location.")
+    return matches[0]
 
 
 class BatchFrame(ttk.Frame):
@@ -267,7 +250,7 @@ class BatchFrame(ttk.Frame):
                             hcd_input_dir=self.c.hcd_input_dir,
                             start_year=start_year,
                             end_year=end_year,
-                            overwrite=False,
+                            overwrite=True,
                             progress_cb=make_progress_cb(city, scenario, model),
                             cancel_event=ctx.cancel_event,
                         )
@@ -278,16 +261,17 @@ class BatchFrame(ttk.Frame):
                         )
                     else:
                         hcd_file = item[1]
+                        city, info = resolve_batch_file_city(hcd_file, self.c.city_to_info)
                         out_path = run_one_generation(
-                            city="(by-folder)",
-                            info=None,
+                            city=city,
+                            info=info,
                             scenario=scenario,
                             model=model,
                             scenario_root=self.c.scenario_root,
                             output_base=self.c.output_base,
                             start_year=start_year,
                             end_year=end_year,
-                            overwrite=False,
+                            overwrite=True,
                             hcd_in_override=hcd_file,
                             city_label_override=None,
                             progress_cb=make_progress_cb(hcd_file.name, scenario, model),

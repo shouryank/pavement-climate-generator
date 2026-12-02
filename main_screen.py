@@ -22,6 +22,8 @@ from index_param_frame import IndexParameterFrame
 from jobs_frame import JobsFrame
 from job_manager import JobManager
 
+APP_TITLE = "Pavement Climate Creator v1.2"
+
 
 def _program_drive() -> Path:
     """Return the root of the drive containing the script or packaged executable."""
@@ -181,7 +183,7 @@ def load_city_and_station_data(path: Path):
 
 
 class SplashScreen(ttk.Frame):
-    def __init__(self, parent, controller, project_name="Pavement Climate Creator v.1.1"):
+    def __init__(self, parent, controller, project_name=APP_TITLE):
         super().__init__(parent, padding=18, style="App.TFrame")
         self.controller = controller
 
@@ -230,7 +232,7 @@ class MainMenu(ttk.Frame):
         hero_frame = ttk.Frame(hero_shell, padding=(14, 12), style="Panel.TFrame")
         hero_frame.pack(fill="x")
 
-        ttk.Label(hero_frame, text="Pavement Climate Creator v.1.1", style="Title.TLabel").pack(anchor="w")
+        ttk.Label(hero_frame, text=APP_TITLE, style="Title.TLabel").pack(anchor="w")
         ttk.Label(hero_frame, text="Arizona Department of Transportation", style="Subtitle.TLabel").pack(anchor="w", pady=(4, 0))
         ttk.Label(
             hero_frame,
@@ -553,7 +555,7 @@ class SettingsFrame(ttk.Frame):
 
 
 class App(tk.Tk):
-    def __init__(self, project_name="Pavement Climate Creator v.1.1"):
+    def __init__(self, project_name=APP_TITLE):
         super().__init__()
         self.title(project_name)
         self.geometry("920x620")
@@ -731,7 +733,7 @@ class App(tk.Tk):
 
     def _show_about(self):
         about_text = (
-            "Pavement Climate Creator v.1.1\n\n"
+            f"{APP_TITLE}\n\n"
             "Generating hourly climate/HCD inputs made simple.\n\n"
             "Created by - Dr. Shane Underwood and Shourya Nanda Kumar"
         )
@@ -744,4 +746,4 @@ class App(tk.Tk):
 if __name__ == "__main__":
     App().mainloop()
 
-# python -m PyInstaller main_screen.spec
+# python -m PyInstaller PCG_v1.2.spec

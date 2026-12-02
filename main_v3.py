@@ -47,18 +47,12 @@ import re
 from csv import reader as csv_reader
 from datetime import date, timedelta
 from pathlib import Path
-from math import asin, cos, isnan, radians, sin, sqrt
+from math import asin, cos, isfinite, isnan, radians, sin, sqrt
 from calendar import monthrange
-from os.path import join as path_join
-from os import getcwd
+from os import replace
+from tempfile import NamedTemporaryFile
 
 from operation_control import check_cancelled
-
-# ----------------------------
-# Config: target grid cell (used as the target for nearest-cell selection)
-# ----------------------------
-LATITUDE  = 31.21875
-LONGITUDE = -114.90625
 
 # Zero-based HCD column positions, counted from the left.
 # Keep these explicit so additional columns appended to a source HCD do not
@@ -134,6 +128,12 @@ def _read_daily_series_for_cell(txt_path, target_lon, target_lat):
     row = _nearest_row(rows, target_lon, target_lat)
     if not row:
         raise ValueError(f"No row found in {txt_path} for target lon/lat")
+    try:
+        out = [float(value) for value in row[2:]]
+    except ValueError as exc:
+        raise ValueError(f"Invalid daily value at {row[:2]} in {txt_path}.") from exc
+    if not out or not all(map(isfinite, out)):
+        raise ValueError(f"Missing or non-finite daily values at {row[:2]} in {txt_path}.")
     
     # Debug output for precipitation files
     if 'pr' in str(txt_path).lower():
@@ -148,12 +148,6 @@ def _read_daily_series_for_cell(txt_path, target_lon, target_lat):
         first_values = [float(x) for x in row[2:10]]
         print(f"DEBUG PR: First 10 days precipitation (mm/day): {first_values}")
     
-    out = []
-    for x in row[2:]:
-        try:
-            out.append(float(x))
-        except Exception:
-            out.append(0.0)
     return out
 
 
@@ -359,16 +353,9 @@ def paths_for_year(year: int, model_base: Path, model_name: str, scenario: str):
     return tasmax, tasmin, pr
 
 
-_MODEL_FILE_INDEX_CACHE = {}
-
-
-def _build_model_file_index(model_base: Path):
+def _build_model_file_index(model_base: Path, model_name=None, scenario=None):
     base = Path(model_base).resolve()
-    cache_key = str(base)
-    cached = _MODEL_FILE_INDEX_CACHE.get(cache_key)
-    if cached is not None:
-        return cached
-
+    expected = f"{model_name or base.name}_{scenario or base.parent.name}".casefold()
     index = {}
     for path in base.glob("output-*.txt"):
         stem = path.stem
@@ -379,7 +366,9 @@ def _build_model_file_index(model_base: Path):
         if len(parts) != 3:
             continue
 
-        _, variable, year_text = parts
+        label, variable, year_text = parts
+        if label.casefold() != expected:
+            continue
         if variable not in {"tasmax", "tasmin", "pr"}:
             continue
 
@@ -390,7 +379,6 @@ def _build_model_file_index(model_base: Path):
 
         index.setdefault(year, {})[variable] = path
 
-    _MODEL_FILE_INDEX_CACHE[cache_key] = index
     return index
 
 
@@ -409,25 +397,54 @@ def resolve_paths_for_year(year: int, model_base: Path, model_name: str, scenari
     if tasmax.exists() and tasmin.exists() and pr.exists():
         return tasmax, tasmin, pr
 
-    index = _build_model_file_index(model_base)
+    index = _build_model_file_index(model_base, model_name, scenario)
     year_paths = index.get(year, {})
-    resolved = (
-        year_paths.get("tasmax", tasmax),
-        year_paths.get("tasmin", tasmin),
-        year_paths.get("pr", pr),
-    )
-    return resolved
+    keys = ("tasmax", "tasmin", "pr")
+    missing = [key for key in keys if key not in year_paths]
+    if missing:
+        raise ValueError(
+            f"Missing {scenario} / {model_name} inputs for {year}: "
+            f"{', '.join(missing)} in {model_base}. Check the scenario in the filenames."
+        )
+    return tuple(year_paths[key] for key in keys)
+
+
+def determine_model_year_range(model_base: Path) -> tuple[int, int]:
+    """Return the complete, contiguous range for the scenario and model folder."""
+    index = _build_model_file_index(model_base)
+    if not index:
+        raise ValueError(
+            f"No files match the scenario/model in {model_base}. "
+            "Check the scenario in the filenames."
+        )
+    start, end = min(index), max(index)
+    missing = [
+        year for year in range(start, end + 1)
+        if not {"tasmax", "tasmin", "pr"}.issubset(index.get(year, {}))
+    ]
+    if missing:
+        raise ValueError(f"Missing climate inputs in {model_base} for years: {missing}.")
+    return start, end
+
+def require_target_coordinates(longitude, latitude, label="climate model lookup"):
+    """Require a valid location before selecting a model grid cell."""
+    try:
+        lon, lat = float(longitude), float(latitude)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"Longitude and latitude are required for {label}.") from exc
+    if not (isfinite(lon) and isfinite(lat) and -180 <= lon <= 180 and -90 <= lat <= 90):
+        raise ValueError(f"Longitude or latitude is invalid for {label}.")
+    return lon, lat
+
 
 def load_daily_series_for_year(year: int, model_base: Path, model_name: str, scenario: str,
                                target_lon: float | None = None, target_lat: float | None = None):
     """
     Loads tasmax/tasmin/pr daily series for the specific year, selecting the NEAREST grid cell
-    to (LONGITUDE, LATITUDE). Returns (tmax_vals, tmin_vals, pr_vals, n_days) as lists + int.
+    to the supplied longitude and latitude. Returns (tmax_vals, tmin_vals, pr_vals, n_days).
     """
+    lon, lat = require_target_coordinates(target_lon, target_lat)
     tasmax_path, tasmin_path, pr_path = resolve_paths_for_year(year, model_base, model_name, scenario)
-    # use provided target lon/lat when available, otherwise fall back to file-level constants
-    lon = float(target_lon) if target_lon is not None else LONGITUDE
-    lat = float(target_lat) if target_lat is not None else LATITUDE
     tmax_vals = _read_daily_series_for_cell(tasmax_path, lon, lat)
     tmin_vals = _read_daily_series_for_cell(tasmin_path, lon, lat)
     pr_vals   = _read_daily_series_for_cell(pr_path,     lon, lat)
@@ -483,15 +500,14 @@ def calculate_temperature(hcd_in_path, hcd_out_path, MODEL_BASE,
                           TARGET_START_YEAR=2025, TARGET_END_YEAR=2099,
                           TARGET_LONGITUDE: float | None = None, TARGET_LATITUDE: float | None = None,
                           PROGRESS_CB=None, cancel_event=None):
+    target_lon, target_lat = require_target_coordinates(
+        TARGET_LONGITUDE, TARGET_LATITUDE, "HCD generation"
+    )
     # 1) Read the whole file and keep ONLY hourly (comma) lines
     with open(hcd_in_path, 'r', encoding='utf-8', errors='ignore') as fin:
         all_lines = [ln.rstrip('\n') for ln in fin]
 
-    hourly_lines = [ln for ln in all_lines if ',' in ln]
-    # drop any dangling partial day at the end
-    if len(hourly_lines) % 24 != 0:
-        hourly_lines = hourly_lines[: len(hourly_lines) // 24 * 24]
-
+    hourly_lines = [ln for ln in all_lines if ln.split(",", 1)[0].isdigit() and ',' in ln]
     if not hourly_lines:
         raise ValueError("No hourly (comma-separated) lines found in input HCD.")
 
@@ -509,26 +525,28 @@ def calculate_temperature(hcd_in_path, hcd_out_path, MODEL_BASE,
     # 2) Walk years; prepare monthly means for precip (baseline & projected)
     out_lines = []
 
-    template_years = sorted(template_year_map.keys())
-    print(f"DEBUG: Available baseline years in template_year_map: {template_years}")
-    
-    # Initialize sequential year mapping with persistent cycle state
-    first_target_year = TARGET_START_YEAR
-    first_baseline_year = match_year_leap_aware(first_target_year, template_years)
-    current_cycle_start_index = template_years.index(first_baseline_year)
-    current_cycle_pos = 0
-    cycle_num = 1
-    print("\nInitial Year Mapping Setup:")
-    print(f"  First target year {first_target_year} -> baseline {first_baseline_year} (index {current_cycle_start_index})")
-    print(f"  Baseline years: {len(template_years)}. Will re-anchor on wrap using leap offset match.\n")
+    template_years = [
+        year for year, rows in sorted(template_year_map.items())
+        if len(rows) == (366 if is_leap(year) else 365) * 24
+        and all(
+            line.split(",", 1)[0]
+            == f"{date(year, 1, 1) + timedelta(days=index // 24):%Y%m%d}{index % 24:02d}"
+            for index, line in enumerate(rows)
+        )
+    ]
+    if not template_years:
+        raise ValueError("The source HCD contains no complete hourly calendar years.")
 
     for current_year in range(TARGET_START_YEAR, TARGET_END_YEAR + 1):
         check_cancelled(cancel_event)
         tmax_vals, tmin_vals, pr_vals, n_days = load_daily_series_for_year(
             current_year, MODEL_BASE, MODEL_NAME, SCENARIO,
-            target_lon=TARGET_LONGITUDE, target_lat=TARGET_LATITUDE
+            target_lon=target_lon, target_lat=target_lat
         )
         year_start = date(current_year, 1, 1)
+        expected_days = 366 if is_leap(current_year) else 365
+        if not (len(tmax_vals) == len(tmin_vals) == len(pr_vals) == expected_days):
+            raise ValueError(f"Expected {expected_days} daily model values per variable for {current_year}.")
         proj_month_means = _compute_projected_monthly_means(current_year, pr_vals)
         
         # Debug output for January 2025
@@ -539,120 +557,40 @@ def calculate_temperature(hcd_in_path, hcd_out_path, MODEL_BASE,
             print(f"  Sum of first 31 days: {sum(pr_vals[:31]):.6f} inches")
             print(f"  Projected monthly mean (rpm): {proj_month_means.get(jan_key, 0.0):.6f} inches/day")
 
-        # --- Sequential year mapping with wrap and re-anchor by leap offset ---
-        if template_years:
-            # If we've consumed all remaining baseline years from the current anchor, start a new cycle
-            if current_cycle_start_index + current_cycle_pos >= len(template_years):
-                new_baseline_year = match_year_leap_aware(current_year, template_years)
-                current_cycle_start_index = template_years.index(new_baseline_year)
-                current_cycle_pos = 0
-                cycle_num += 1
-                print(f"\n=== NEW CYCLE {cycle_num}: {current_year} matches to {new_baseline_year} (offset {years_after_leap(current_year)}) ===\n")
+        # Match by calendar type and rotate through the complete baseline years.
+        # The target calendar year alone determines the mapping for any run.
+        eligible = [year for year in template_years if is_leap(year) == is_leap(current_year)]
+        if not eligible:
+            raise ValueError(f"No complete source HCD year matches the calendar for {current_year}.")
+        matching = [
+            year for year in eligible if years_after_leap(year) == years_after_leap(current_year)
+        ] or eligible
+        sel_year = matching[((current_year - matching[0]) // 4) % len(matching)]
+        print(f"Year {current_year} -> baseline {sel_year}")
+        template_hours = template_year_map[sel_year]
+        base_month_means = _compute_baseline_monthly_means_from_template(template_hours, current_year)
 
-            baseline_index = current_cycle_start_index + current_cycle_pos
-            sel_year = template_years[baseline_index]
-            target_offset = years_after_leap(current_year)
-            baseline_offset = years_after_leap(sel_year)
-            remaining = len(template_years) - current_cycle_start_index
-            print(
-                f"Year {current_year} (offset {target_offset}) -> baseline {sel_year} (offset {baseline_offset}) "
-                f"[Cycle {cycle_num}, Position {current_cycle_pos + 1}/{remaining}]"
-            )
-            template_hours = template_year_map.get(sel_year, hourly_lines)
-            
-            # Find the starting position for January 1st of the selected baseline year
-            jan1_target = f"{sel_year}010100"
-            start_pos = 0
-            for i, line in enumerate(template_hours):
-                if line.startswith(jan1_target):
-                    start_pos = i
-                    break
-            
-            print(f"DEBUG: Using baseline year {sel_year}, starting from position {start_pos}")
-            if start_pos < len(template_hours):
-                first_timestamp = template_hours[start_pos].split(',')[0] if ',' in template_hours[start_pos] else 'INVALID'
-                print(f"  First template hour: {first_timestamp}")
-            
-            base_month_means = _compute_baseline_monthly_means_from_template(template_hours, current_year, start_position=start_pos)
-            
-            # Debug output for January baseline
-            if current_year == 2025:
-                jan_key = current_year * 100 + 1
-                print(f"  Baseline monthly mean (rbm): {base_month_means.get(jan_key, 0.0):.6f} inches/day")
-                print(f"  Multiplication ratio: {proj_month_means.get(jan_key, 0.0) / base_month_means.get(jan_key, 1.0):.6f}\n")
-            
-            # iterate through days using this template_hours list, starting from Jan 1st
-            pos = start_pos
-            for day_cnt in range(n_days):
-                check_cancelled(cancel_event)
-                if pos + 24 > len(template_hours):
-                    pos = 0
-                chunk = template_hours[pos:pos+24]
-                
-                # Debug output for first few days
-                if day_cnt <= 2:
-                    this_day = year_start + timedelta(days=day_cnt)
-                    first_hour_timestamp = chunk[0].split(',')[0] if chunk and ',' in chunk[0] else 'INVALID'
-                    expected_timestamp = f"{this_day:%Y%m%d}00"
-                    print(f"  Day {day_cnt} ({this_day.strftime('%Y-%m-%d')}): pos={pos}, using {first_hour_timestamp}, expected {expected_timestamp}")
-                
-                pos += 24
+        # Debug output for January baseline
+        if current_year == 2025:
+            jan_key = current_year * 100 + 1
+            print(f"  Baseline monthly mean (rbm): {base_month_means.get(jan_key, 0.0):.6f} inches/day")
+            base_january = base_month_means.get(jan_key, 0.0)
+            if base_january > 0:
+                print(f"  Multiplication ratio: {proj_month_means.get(jan_key, 0.0) / base_january:.6f}\n")
 
-                this_day = year_start + timedelta(days=day_cnt)
-                yyyymm = _month_key(this_day)
-
-                # Build YYYYMMDDHH stamps for this day (00..23)
-                ts_24 = [f"{this_day:%Y%m%d}{h:02d}" for h in range(24)]
-
-                # Monthly means for this month
-                rbm = base_month_means.get(yyyymm, 0.0)   # baseline monthly mean (inches/day)
-                rpm = proj_month_means.get(yyyymm, 0.0)   # projected monthly mean (inches/day)
-                
-                # Debug output for monthly precipitation - print once per month
-                if day_cnt == 0 or (day_cnt > 0 and _month_key(year_start + timedelta(days=day_cnt-1)) != yyyymm):
-                    month_name = this_day.strftime("%B %Y")
-                    baseline_month_name = this_day.replace(year=sel_year).strftime("%B %Y")
-                    days_in_month = monthrange(this_day.year, this_day.month)[1]
-                    baseline_total = rbm * days_in_month
-                    projected_total = rpm * days_in_month
-                    ratio = rpm / rbm if rbm > 0 else 0.0
-                    print(f"\n{month_name} -> {baseline_month_name}:")
-                    print(f"  Baseline total:  {baseline_total:8.4f} inches/month ({rbm:.6f} inches/day)")
-                    print(f"  Projected total: {projected_total:8.4f} inches/month ({rpm:.6f} inches/day)")
-                    print(f"  Multiplication ratio: {ratio:.6f}")
-
-                # Determine if we should show detailed debug for this day
-                debug_date_param = f"{this_day:%Y-%m-%d}" if (current_year == 2025 and this_day.month == 1 and pr_vals[day_cnt] > 0.0) else None
-
-                # Rewrite with this year's day values (MIOMM temp + IOMM precip monthly)
-                out_lines.extend(processing_data(
-                    chunk,
-                    tmax_vals[day_cnt], tmin_vals[day_cnt], pr_vals[day_cnt],
-                    rbm_mean_day=rbm, rpm_mean_day=rpm,
-                    timestamps=ts_24,
-                    enforce_wet_mask=True,
-                    debug_date=debug_date_param
-                ))
-            
-            if PROGRESS_CB:
-                try:
-                    PROGRESS_CB()
-                except Exception:
-                    pass
-            # advance sequential position for next target year
-            current_cycle_pos += 1
-            continue
-
-        # fallback behavior when no per-year template exists: use continuous hourly_lines
-        base_month_means = _compute_baseline_monthly_means_from_template(hourly_lines, current_year)
-        pos = 0
+        # iterate through days using this template_hours list, starting from Jan 1st
         for day_cnt in range(n_days):
             check_cancelled(cancel_event)
-            # Pull the next 24-hour chunk from the template (wrap if needed)
-            if pos + 24 > len(hourly_lines):
-                pos = 0
-            chunk = hourly_lines[pos:pos+24]
-            pos += 24
+            pos = day_cnt * 24
+            chunk = template_hours[pos:pos+24]
+
+            # Debug output for first few days
+            if day_cnt <= 2:
+                this_day = year_start + timedelta(days=day_cnt)
+                first_hour_timestamp = chunk[0].split(',')[0] if chunk and ',' in chunk[0] else 'INVALID'
+                expected_timestamp = f"{this_day:%Y%m%d}00"
+                print(f"  Day {day_cnt} ({this_day.strftime('%Y-%m-%d')}): pos={pos}, using {first_hour_timestamp}, expected {expected_timestamp}")
+
             this_day = year_start + timedelta(days=day_cnt)
             yyyymm = _month_key(this_day)
 
@@ -662,6 +600,19 @@ def calculate_temperature(hcd_in_path, hcd_out_path, MODEL_BASE,
             # Monthly means for this month
             rbm = base_month_means.get(yyyymm, 0.0)   # baseline monthly mean (inches/day)
             rpm = proj_month_means.get(yyyymm, 0.0)   # projected monthly mean (inches/day)
+
+            # Debug output for monthly precipitation - print once per month
+            if day_cnt == 0 or (day_cnt > 0 and _month_key(year_start + timedelta(days=day_cnt-1)) != yyyymm):
+                month_name = this_day.strftime("%B %Y")
+                baseline_month_name = this_day.replace(year=sel_year).strftime("%B %Y")
+                days_in_month = monthrange(this_day.year, this_day.month)[1]
+                baseline_total = rbm * days_in_month
+                projected_total = rpm * days_in_month
+                ratio = rpm / rbm if rbm > 0 else 0.0
+                print(f"\n{month_name} -> {baseline_month_name}:")
+                print(f"  Baseline total:  {baseline_total:8.4f} inches/month ({rbm:.6f} inches/day)")
+                print(f"  Projected total: {projected_total:8.4f} inches/month ({rpm:.6f} inches/day)")
+                print(f"  Multiplication ratio: {ratio:.6f}")
 
             # Determine if we should show detailed debug for this day
             debug_date_param = f"{this_day:%Y-%m-%d}" if (current_year == 2025 and this_day.month == 1 and pr_vals[day_cnt] > 0.0) else None
@@ -685,8 +636,19 @@ def calculate_temperature(hcd_in_path, hcd_out_path, MODEL_BASE,
     check_cancelled(cancel_event)
 
     # 3) Write the output (hourly lines only; no preamble; no year headers)
-    with open(hcd_out_path, 'w', encoding='utf-8') as fout:
-        fout.write('\n'.join(out_lines))
+    output = Path(hcd_out_path)
+    temporary_path = None
+    try:
+        with NamedTemporaryFile(
+            mode="w", encoding="utf-8", dir=output.parent, suffix=".tmp", delete=False
+        ) as fout:
+            temporary_path = Path(fout.name)
+            fout.write("\n".join(out_lines))
+        check_cancelled(cancel_event)
+        replace(temporary_path, output)
+    finally:
+        if temporary_path is not None:
+            temporary_path.unlink(missing_ok=True)
     
     # 4) Count precipitation days for comparison
     # Count baseline precip days
@@ -719,17 +681,3 @@ def calculate_temperature(hcd_in_path, hcd_out_path, MODEL_BASE,
     print(f"Baseline template: {baseline_wet_days} wet days, total precip = {baseline_total_precip:.2f} inches")
     print(f"Generated output:  {output_wet_days} wet days, total precip = {output_total_precip:.2f} inches")
     print(f"Wet days ratio: {output_wet_days}/{baseline_wet_days} = {output_wet_days/baseline_wet_days if baseline_wet_days > 0 else 0:.2%}")
-
-# ----------------------------
-# CLI entry point (example)
-# ----------------------------
-if __name__ == "__main__":
-    calculate_temperature(
-        path_join(getcwd(), '146444_US.hcd'),
-        path_join(getcwd(), '146444_US_new.hcd'),
-        MODEL_BASE=path_join(getcwd(), 'ACCESS1-0'),  # example
-        MODEL_NAME='ACCESS1-0',
-        SCENARIO='rcp45',
-        TARGET_START_YEAR=2025,
-        TARGET_END_YEAR=2099,
-    )

@@ -4,10 +4,9 @@ from pathlib import Path
 import re
 from queue import Queue, Empty
 
-from main_v3 import calculate_temperature
+from main_v3 import calculate_temperature, determine_model_year_range, require_target_coordinates
 from hcd_paths import generated_hcd_path
 from multiselect_dropdown import MultiSelectDropdown
-from operation_control import OperationCancelledError
 
 
 def list_subdirs(root: Path):
@@ -26,7 +25,7 @@ def _station_from_hcd_filename(path: Path) -> str:
     Returns 'PHOENIX_INTL' for both.
     """
     stem = path.stem  # e.g., 'PHOENIX_INTL_US' or 'PHOENIX_INTL'
-    if stem.endswith("_US"):
+    if stem.upper().endswith("_US"):
         stem = stem[:-3]
     return _safe(stem)
 
@@ -38,8 +37,7 @@ def build_hcd_paths(output_base: Path, city: str, scenario: str, model: str,
     If hcd_in_override is given, use it directly; otherwise build from station in hcd_input_dir.
     Output is stored by station in <output_base>/<scenario>/<model>/.
 
-    ``city`` is retained in the signature for compatibility with callers, but
-    is deliberately not part of the generated HCD path.
+    Future projections for different cities are stored separately.
     """
     if hcd_in_override:
         hcd_in = Path(hcd_in_override).resolve()
@@ -49,35 +47,11 @@ def build_hcd_paths(output_base: Path, city: str, scenario: str, model: str,
 
     # --- derive output filename from input ---
     stem = hcd_in.stem  # e.g. "136149_US"
-    if stem.endswith("_US"):
+    if stem.upper().endswith("_US"):
         stem = stem[:-3]  # drop "_US"
-    out_name = f"{stem}.hcd"   # e.g. "136149.hcd"
-
-    # model_token    = _safe(model)
-    # scenario_token = _safe(scenario)
-    # out_name = f"output-{model_token}_{scenario_token}_tasmax.hcd"
-
-    hcd_out = generated_hcd_path(output_base, scenario, model, stem)
+    hcd_out = generated_hcd_path(output_base, scenario, model, _safe(stem), city)
     hcd_out.parent.mkdir(parents=True, exist_ok=True)
     return hcd_in, hcd_out
-
-
-def _cleanup_cancelled_output(path: Path):
-    try:
-        if path.exists():
-            path.unlink()
-    except Exception:
-        pass
-
-    current = path.parent
-    while current.exists():
-        try:
-            current.rmdir()
-        except OSError:
-            break
-        except Exception:
-            break
-        current = current.parent
 
 
 def run_one_generation(city: str,
@@ -106,13 +80,24 @@ def run_one_generation(city: str,
         if not hcd_in_path.exists():
             raise FileNotFoundError(f"HCD file not found: {hcd_in_path}")
         station = _station_from_hcd_filename(hcd_in_path)
-        city_folder = city_label_override or station
+        city_folder = city_label_override or city
+        if info and str(info.get("station", "")) != station:
+            raise ValueError(f"Source HCD station {station} does not match the mapping for {city_folder}.")
     else:
         if not info or not info.get("station"):
             raise ValueError(f"No closest station for city: {city}")
         station = _safe(info["station"])
         city_folder = city
 
+    metadata = info or {}
+    if scenario.casefold() == "historical":
+        target_lon, target_lat = require_target_coordinates(
+            metadata.get("station_lon"), metadata.get("station_lat"), f"historical station {station}"
+        )
+    else:
+        target_lon, target_lat = require_target_coordinates(
+            metadata.get("lon"), metadata.get("lat"), f"HCD generation for {city_folder}"
+        )
     model_base = (Path(scenario_root) / scenario / model).resolve()
     hcd_in, hcd_out = build_hcd_paths(output_base,
                                       city=city_folder,
@@ -123,42 +108,21 @@ def run_one_generation(city: str,
                                       hcd_in_override=hcd_in_override)
 
     if hcd_out.exists() and not overwrite:
-        return str(hcd_out)  # skip reprocessing
+        return str(hcd_out)
 
-    # If we have station info (from 'info' or derived from override), pass its coordinates
-    target_lon = None
-    target_lat = None
-    if hcd_in_override:
-        # try to find station coords from provided info dict if available
-        if info and info.get("station_lat") and info.get("station_lon"):
-            target_lat = info.get("station_lat")
-            target_lon = info.get("station_lon")
-    else:
-        # classic city flow: info contains lat/lon for the city/station
-        if info:
-            try:
-                target_lat = float(info.get("lat")) if info.get("lat") is not None else None
-                target_lon = float(info.get("lon")) if info.get("lon") is not None else None
-            except Exception:
-                target_lat = None; target_lon = None
-
-    try:
-        calculate_temperature(
-            hcd_in_path=str(hcd_in),
-            hcd_out_path=str(hcd_out),
-            MODEL_BASE=model_base,
-            MODEL_NAME=model,
-            SCENARIO=scenario,
-            TARGET_START_YEAR=start_year,
-            TARGET_END_YEAR=end_year,
-            TARGET_LONGITUDE=target_lon,
-            TARGET_LATITUDE=target_lat,
-            PROGRESS_CB=progress_cb,
-            cancel_event=cancel_event,
-        )
-    except OperationCancelledError:
-        _cleanup_cancelled_output(hcd_out)
-        raise
+    calculate_temperature(
+        hcd_in_path=str(hcd_in),
+        hcd_out_path=str(hcd_out),
+        MODEL_BASE=model_base,
+        MODEL_NAME=model,
+        SCENARIO=scenario,
+        TARGET_START_YEAR=start_year,
+        TARGET_END_YEAR=end_year,
+        TARGET_LONGITUDE=target_lon,
+        TARGET_LATITUDE=target_lat,
+        PROGRESS_CB=progress_cb,
+        cancel_event=cancel_event,
+    )
     return str(hcd_out)
 
 
@@ -320,7 +284,11 @@ class GeneratorFrame(ttk.Frame):
             messagebox.showerror("Model", "Select a model."); return
 
          # progress setup
-        start_year, end_year = 2025, 2099
+        try:
+            start_year, end_year = determine_model_year_range(Path(self.c.scenario_root) / scen / model)
+        except ValueError as exc:
+            messagebox.showerror("Invalid climate inputs", str(exc))
+            return
         total_years = end_year - start_year + 1
         self.pb_years["maximum"] = total_years
         self.pb_years["value"] = 0
@@ -344,6 +312,7 @@ class GeneratorFrame(ttk.Frame):
                 hcd_input_dir=self.c.hcd_input_dir,
                 start_year=start_year,
                 end_year=end_year,
+                overwrite=True,
                 progress_cb=progress_cb,
                 cancel_event=ctx.cancel_event,
             )
